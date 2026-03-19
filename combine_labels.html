@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shipping Label Combiner</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #f0f2f5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 20px;
+    color: #1a1a2e;
+  }
+  h1 { font-size: 1.6rem; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.5px; }
+  .subtitle { color: #666; font-size: 0.9rem; margin-bottom: 28px; }
+
+  /* Mode selector */
+  .mode-selector {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 28px;
+    background: white;
+    border-radius: 14px;
+    padding: 6px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  }
+  .mode-btn {
+    padding: 8px 22px;
+    border: none;
+    border-radius: 10px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    color: #888;
+    background: transparent;
+    transition: all 0.18s;
+  }
+  .mode-btn.active {
+    background: #5c6bc0;
+    color: white;
+    box-shadow: 0 2px 8px rgba(92,107,192,0.35);
+  }
+  .mode-btn:hover:not(.active) { background: #f0f2ff; color: #5c6bc0; }
+
+  /* Grid layouts */
+  .grid {
+    display: grid;
+    gap: 12px;
+    width: 100%;
+    max-width: 600px;
+    margin-bottom: 28px;
+  }
+  
+  .grid.count-2 { grid-template-columns: 1fr 1fr; }
+  .grid.count-3 { grid-template-columns: 1fr 1fr; }
+  .grid.count-4 { grid-template-columns: 1fr 1fr; }
+
+  /* Slot spanning for 3-label layout: last one centered */
+  .grid.count-3 .drop-zone:nth-child(3) {
+
+
+  
+    width: 100%;
+  }
+
+  .drop-zone {
+    background: white;
+    border: 2px dashed #ccd;
+    border-radius: 14px;
+    aspect-ratio: 1 / 1.414;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .drop-zone:hover, .drop-zone.drag-over { border-color: #5c6bc0; background: #f5f6ff; }
+  .drop-zone.filled { border-style: solid; border-color: #5c6bc0; }
+  .drop-zone canvas {
+    position: absolute; top: 0; left: 0;
+    width: 100% !important; height: 100% !important;
+    object-fit: contain;
+  }
+  .slot-label { font-size: 0.72rem; font-weight: 600; color: #aaa; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+  .slot-icon { font-size: 2rem; margin-bottom: 6px; }
+  .slot-hint { font-size: 0.72rem; color: #bbb; }
+  .remove-btn {
+    position: absolute; top: 6px; right: 6px;
+    background: rgba(0,0,0,0.55); color: white;
+    border: none; border-radius: 50%;
+    width: 24px; height: 24px; font-size: 14px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    z-index: 10;
+  }
+  .remove-btn:hover { background: #e53935; }
+  input[type=file] { display: none; }
+  .filled-name {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    background: rgba(92,107,192,0.85); color: white;
+    font-size: 0.65rem; padding: 3px 6px;
+    text-align: center; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .combine-btn {
+    background: #5c6bc0; color: white; border: none;
+    border-radius: 12px; padding: 14px 40px;
+    font-size: 1rem; font-weight: 600; cursor: pointer;
+    transition: background 0.2s, transform 0.1s;
+    box-shadow: 0 4px 14px rgba(92,107,192,0.35);
+  }
+  .combine-btn:hover:not(:disabled) { background: #3f51b5; transform: translateY(-1px); }
+  .combine-btn:disabled { background: #b0b8e8; cursor: not-allowed; box-shadow: none; }
+  .status { margin-top: 14px; font-size: 0.85rem; color: #5c6bc0; min-height: 20px; }
+</style>
+</head>
+<body>
+
+<h1>📦 Label Combiner</h1>
+<p class="subtitle">Combine shipping labels onto one printable A4 page</p>
+
+<div class="mode-selector">
+  
+  <button class="mode-btn active" onclick="setMode(2)">2 Labels</button>
+  <button class="mode-btn" onclick="setMode(3)">3 Labels</button>
+  <button class="mode-btn" onclick="setMode(4)">4 Labels</button>
+</div>
+
+<div class="grid count-4" id="grid"></div>
+
+<button class="combine-btn" id="combineBtn" disabled onclick="combinePDFs()">
+  Generate PDF
+</button>
+<div class="status" id="status"></div>
+
+<script>
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  let currentMode = 2;
+  let slots = [null, null, null, null];
+
+  // Layout definitions: each entry is {x, y, w, h} as fractions of page (A4: 210x297mm)
+  // We'll compute actual mm in combinePDFs
+  const LAYOUTS = {
+    2: [ {col:0,row:0,cols:1,rows:1}, {col:1,row:0,cols:1,rows:1} ],
+    3: [ {col:0,row:0,cols:1,rows:1}, {col:1,row:0,cols:1,rows:1}, {col:0,row:1,cols:1,rows:1} ],
+    4: [ {col:0,row:0,cols:1,rows:1}, {col:1,row:0,cols:1,rows:1}, {col:0,row:1,cols:1,rows:1}, {col:1,row:1,cols:1,rows:1} ]
+  };
+
+  const grid = document.getElementById('grid');
+
+  function setMode(n) {
+    currentMode = n;
+    slots = [null, null, null, null];
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.textContent.includes(n)));
+    grid.className = `grid count-${n}`;
+    buildGrid(n);
+    updateBtn();
+  }
+
+  function buildGrid(n) {
+    grid.innerHTML = '';
+    for (let i = 0; i < n; i++) {
+      const zone = document.createElement('div');
+      zone.className = 'drop-zone';
+      zone.id = `slot-${i}`;
+      zone.innerHTML = `
+        <span class="slot-label">Label ${i + 1}</span>
+        <span class="slot-icon">📄</span>
+        <span class="slot-hint">Click or drop PDF</span>
+        <input type="file" id="file-${i}" accept="application/pdf">
+      `;
+      zone.addEventListener('click', () => document.getElementById(`file-${i}`).click());
+      zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+      zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+      zone.addEventListener('drop', e => {
+        e.preventDefault();
+        zone.classList.remove('drag-over');
+        const file = e.dataTransfer.files[0];
+        if (file && file.type === 'application/pdf') loadFile(i, file);
+      });
+      zone.querySelector('input').addEventListener('change', e => {
+        if (e.target.files[0]) loadFile(i, e.target.files[0]);
+      });
+      grid.appendChild(zone);
+    }
+  }
+
+  async function renderPDFToCanvas(buf) {
+    const pdf = await pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
+    const page = await pdf.getPage(1);
+    const vp = page.getViewport({ scale: 3 });
+    const canvas = document.createElement('canvas');
+    canvas.width = vp.width;
+    canvas.height = vp.height;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    return canvas;
+  }
+
+  function detectContentBounds(canvas, threshold = 245) {
+    const ctx = canvas.getContext('2d');
+    const { width, height } = canvas;
+    const data = ctx.getImageData(0, 0, width, height).data;
+    let minX = width, maxX = 0, minY = height, maxY = 0;
+    for (let py = 0; py < height; py++) {
+      for (let px = 0; px < width; px++) {
+        const idx = (py * width + px) * 4;
+        if (data[idx] < threshold || data[idx+1] < threshold || data[idx+2] < threshold) {
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        }
+      }
+    }
+    if (minX > maxX || minY > maxY) return { x: 0, y: 0, w: width, h: height };
+    const pad = Math.round(Math.min(width, height) * 0.015);
+    return {
+      x: Math.max(0, minX - pad),
+      y: Math.max(0, minY - pad),
+      w: Math.min(width, maxX + pad) - Math.max(0, minX - pad),
+      h: Math.min(height, maxY + pad) - Math.max(0, minY - pad),
+    };
+  }
+
+  function cropCanvas(src, bounds) {
+    const out = document.createElement('canvas');
+    out.width = bounds.w;
+    out.height = bounds.h;
+    out.getContext('2d').drawImage(src, bounds.x, bounds.y, bounds.w, bounds.h, 0, 0, bounds.w, bounds.h);
+    return out;
+  }
+
+  async function loadFile(i, file) {
+    const buf = await file.arrayBuffer();
+    slots[i] = { buf, name: file.name };
+    const zone = document.getElementById(`slot-${i}`);
+    zone.classList.add('filled');
+    zone.querySelectorAll('canvas, .remove-btn, .filled-name').forEach(el => el.remove());
+
+    const full = await renderPDFToCanvas(buf);
+    const bounds = detectContentBounds(full);
+    const preview = cropCanvas(full, bounds);
+    zone.appendChild(preview);
+
+    const badge = document.createElement('div');
+    badge.className = 'filled-name';
+    badge.textContent = file.name;
+    zone.appendChild(badge);
+
+    const rm = document.createElement('button');
+    rm.className = 'remove-btn';
+    rm.textContent = '×';
+    rm.onclick = e => { e.stopPropagation(); removeSlot(i); };
+    zone.appendChild(rm);
+
+    updateBtn();
+  }
+
+  function removeSlot(i) {
+    slots[i] = null;
+    const zone = document.getElementById(`slot-${i}`);
+    zone.classList.remove('filled');
+    zone.querySelectorAll('canvas, .remove-btn, .filled-name').forEach(el => el.remove());
+    updateBtn();
+  }
+
+  function updateBtn() {
+    const btn = document.getElementById('combineBtn');
+    const needed = currentMode;
+    const filled = slots.slice(0, needed).filter(Boolean).length;
+    btn.disabled = filled < needed;
+    document.getElementById('status').textContent =
+      filled < needed ? `${filled}/${needed} labels loaded` : 'Ready to combine!';
+  }
+
+  async function combinePDFs() {
+    const status = document.getElementById('status');
+    status.textContent = 'Rendering labels…';
+    document.getElementById('combineBtn').disabled = true;
+
+    try {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageW = 210, pageH = 297;
+      const halfW = pageW / 2, halfH = pageH / 2;
+
+      // Cell sizes based on mode
+      const cellW = currentMode === 1 ? pageW : halfW;
+      const cellH = halfH;
+
+      const layout = LAYOUTS[currentMode];
+
+      for (let i = 0; i < currentMode; i++) {
+        status.textContent = `Processing label ${i + 1}/${currentMode}…`;
+        const { buf } = slots[i];
+        const full = await renderPDFToCanvas(buf);
+        const bounds = detectContentBounds(full);
+        const cropped = cropCanvas(full, bounds);
+        const imgData = cropped.toDataURL('image/jpeg', 0.95);
+
+        const cell = layout[i];
+        const cellX = cell.col * halfW;
+        const cellY = cell.row * halfH;
+        // For mode 3 last label: spans full width
+        const cW = cell.cols === 2 ? pageW : cellW;
+        const cH = cell.rows === 2 ? pageH : cellH;
+
+        // Fit label into cell preserving aspect ratio, centered
+        
+        const labelRatio = bounds.w / bounds.h;
+        const cellRatio = cW / cH;
+        let w = cW, h = cH;
+        if (labelRatio > cellRatio) { h = cW / labelRatio; } else { w = cH * labelRatio; }
+        const offX = cellX + (cW - w) / 2;
+        const offY = cellY + (cH - h) / 2;
+
+        doc.addImage(imgData, 'JPEG', offX, offY, w, h);
+      }
+
+      doc.save('combined_labels.pdf');
+      status.textContent = '✅ Done! combined_labels.pdf downloaded.';
+    } catch (err) {
+      console.error(err);
+      status.textContent = '❌ Error: ' + err.message;
+    }
+
+    document.getElementById('combineBtn').disabled = false;
+    updateBtn();
+  }
+
+  // Init with 4-label mode
+  buildGrid(2);
+  updateBtn();
+</script>
+</body>
+</html>
